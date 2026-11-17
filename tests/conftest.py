@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from google.transit import gtfs_realtime_pb2
-from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker, AiohttpClientMockResponse
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker, AiohttpClientMockResponse
 
 from custom_components.digitransit_live.const import ROUTING_API
 from custom_components.digitransit_live.vehicles import VehicleReport, decode_report
@@ -93,11 +93,6 @@ REGION_STOPS = [
     region_stop("HSL:2000002", "Malmi", "H2400", None, "BUS", 60.2100, 25.0500),
     region_stop("HSL:1030003", "Ylioppilastalo", "H0103", None, "BUS", 60.1702, 24.9415),
 ]
-
-
-@pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
-    """Lets Home Assistant load integrations from custom_components/."""
 
 
 def vehicle_message(
