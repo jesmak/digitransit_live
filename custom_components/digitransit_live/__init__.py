@@ -9,14 +9,23 @@ departures are polled from the routing API with the entry's API key.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Collection
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import RoutingClient
-from .const import CONF_API_KEY, CONF_FEED, CONF_LANGUAGE, LANGUAGES, SUBENTRY_DEPARTURES, SUBENTRY_VEHICLES
-from .coordinator import DeparturesCoordinator, DigitransitConfigEntry, DigitransitRuntimeData, VehicleFeedCoordinator
+from .const import CONF_API_KEY, CONF_FEED, CONF_LANGUAGE, DOMAIN, LANGUAGES, SUBENTRY_DEPARTURES, SUBENTRY_VEHICLES
+from .coordinator import (
+    ISSUE_STOP_GONE,
+    DeparturesCoordinator,
+    DigitransitConfigEntry,
+    DigitransitRuntimeData,
+    VehicleFeedCoordinator,
+    stop_gone_issue_id,
+)
 from .mqtt import DigitransitMqtt
 from .texts import async_load_texts
 from .vehicles import VehicleReport, VehicleStore
@@ -64,6 +73,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: DigitransitConfigEntry) 
     ]
     for coordinator in departures:
         entry.runtime_data.coordinators[coordinator.subentry.subentry_id] = coordinator
+    # Removing a stop reloads the entry, so a repair issue for a stop that is no longer set up is dropped here.
+    remove_stop_issues(hass, keep={stop_gone_issue_id(coordinator.subentry.subentry_id) for coordinator in departures})
 
     # Vehicle feed coordinators start updating when their sensors are added; until vehicles have arrived the state is
     # unknown. Departures are fetched once first, so their sensors start with a value; a stop that fails is unavailable.
@@ -81,6 +92,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: DigitransitConfigEntry) 
 
 async def async_reload_entry(hass: HomeAssistant, entry: DigitransitConfigEntry) -> None:
     await hass.config_entries.async_reload(entry.entry_id)
+
+
+@callback
+def remove_stop_issues(hass: HomeAssistant, keep: Collection[str] = ()) -> None:
+    registry = ir.async_get(hass)
+    for domain, issue_id in list(registry.issues):
+        if domain == DOMAIN and issue_id.startswith(ISSUE_STOP_GONE) and issue_id not in keep:
+            ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: DigitransitConfigEntry) -> None:
+    remove_stop_issues(hass)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: DigitransitConfigEntry) -> bool:

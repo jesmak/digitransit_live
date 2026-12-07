@@ -178,6 +178,12 @@
       }
     }
   },
+  "issues": {
+    "stop_gone": {
+      "title": "Pysäkki {stop} on kadonnut Digitransitista",
+      "description": "Digitransit ei enää tunne pysäkkiä {stop} ({stop_id}), joten sen lähtöjä ei saada haettua. Alueet vaihtavat joskus pysäkkiensä tunnuksia. Poista pysäkki integraation sivulta ja lisää se uudelleen kartalta."
+    }
+  },
   "selector": {
     "language": {
       "options": {
