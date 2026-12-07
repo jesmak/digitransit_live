@@ -11,6 +11,7 @@ from freezegun.api import FrozenDateTimeFactory
 from homeassistant.config_entries import ConfigEntryState, ConfigSubentry, ConfigSubentryData
 from homeassistant.const import MATCH_ALL, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
@@ -203,7 +204,7 @@ async def test_old_vehicles_are_dropped_and_a_silent_disconnected_feed_is_unavai
     assert hass.states.get("sensor.tampere").state == STATE_UNAVAILABLE, "disconnected and silent"
 
 
-def departures_entry(hass: HomeAssistant, **data: str) -> MockConfigEntry:
+def departures_entry(hass: HomeAssistant, stop: str = "HSL:1020453", **data: str) -> MockConfigEntry:
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="Digitransit",
@@ -213,7 +214,7 @@ def departures_entry(hass: HomeAssistant, **data: str) -> MockConfigEntry:
                 subentry_type="departures",
                 title="Kauppatori (H0453)",
                 unique_id=None,
-                data={"router": "hsl", "stop": "HSL:1020453", "departures": 2, "lines": [], "update_seconds": 60},
+                data={"router": "hsl", "stop": stop, "departures": 2, "lines": [], "update_seconds": 60},
             )
         ],
     )
@@ -237,6 +238,50 @@ async def test_departures_sensor(hass: HomeAssistant, routing_api: AiohttpClient
     assert state.attributes["departures"][0]["delay"] == -30
 
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_a_stop_digitransit_no_longer_knows_raises_a_repair_until_it_is_fixed(
+    hass: HomeAssistant, routing_api: AiohttpClientMocker
+) -> None:
+    entry = departures_entry(hass, api_key="test-key", stop="HSL:9999999")
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    [subentry] = entry.subentries.values()
+    issue_id = f"stop_gone_{subentry.subentry_id}"
+
+    assert hass.states.get("sensor.kauppatori_h0453").state == STATE_UNAVAILABLE
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+    assert issue.translation_key == "stop_gone"
+    assert issue.translation_placeholders == {"stop": "Kauppatori (H0453)", "stop_id": "HSL:9999999"}
+
+    # The stop's id is back, as when Digitransit's data comes back after a bad import.
+    hass.config_entries.async_update_subentry(entry, subentry, data=subentry.data | {"stop": "HSL:1020453"})
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.kauppatori_h0453").state != STATE_UNAVAILABLE
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_removing_a_gone_stop_removes_its_repair(hass: HomeAssistant, routing_api: AiohttpClientMocker) -> None:
+    entry = departures_entry(hass, api_key="test-key", stop="HSL:9999999")
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    [subentry] = entry.subentries.values()
+    assert ir.async_get(hass).async_get_issue(DOMAIN, f"stop_gone_{subentry.subentry_id}")
+
+    hass.config_entries.async_remove_subentry(entry, subentry.subentry_id)
+    await hass.async_block_till_done()
+    assert not [key for key in ir.async_get(hass).issues if key[0] == DOMAIN]
+
+
+async def test_removing_the_integration_removes_its_repairs(hass: HomeAssistant, routing_api: AiohttpClientMocker) -> None:
+    entry = departures_entry(hass, api_key="test-key", stop="HSL:9999999")
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert [key for key in ir.async_get(hass).issues if key[0] == DOMAIN]
+
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert not [key for key in ir.async_get(hass).issues if key[0] == DOMAIN]
 
 
 async def test_departures_are_kept_out_of_the_recorder() -> None:

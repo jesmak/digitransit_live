@@ -165,7 +165,9 @@ Alerts are shown in the integration's language when Digitransit has them in it, 
 language, usually Finnish. Only an alert's headline is used, from its start to its end. Keys with no value are left out. Cancelled trips stay in the list, marked `cancelled`, so you know not to wait for them.
 Arrivals at a line's last stop are left out, since nobody can board them. The departures and notices aren't stored in
 the recorder. If Digitransit refuses the API key, the sensors become unavailable and Home Assistant asks for
-a new key on the integration page.
+a new key on the integration page. If Digitransit no longer knows a stop, as happens when a region changes its stop
+ids, its sensor becomes unavailable and a repair in Home Assistant asks you to remove the stop and add it again. The
+repair goes away by itself if the stop comes back.
 
 ## Examples
 

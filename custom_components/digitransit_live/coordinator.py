@@ -17,6 +17,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -36,6 +37,12 @@ from .texts import Texts
 from .vehicles import VehicleFeedConfig, VehicleStore, build_vehicle_features
 
 _LOGGER = logging.getLogger(__name__)
+
+ISSUE_STOP_GONE = "stop_gone"
+
+
+def stop_gone_issue_id(subentry_id: str) -> str:
+    return f"{ISSUE_STOP_GONE}_{subentry_id}"
 
 
 @dataclass
@@ -130,6 +137,18 @@ class DeparturesCoordinator(DataUpdateCoordinator[StopDepartures]):
             raise ConfigEntryAuthFailed(str(err)) from err
         except DigitransitError as err:
             raise UpdateFailed(str(err)) from err
+        issue_id = stop_gone_issue_id(self.subentry.subentry_id)
         if stop is None:
+            # Stop ids change when a region renumbers its stops, and the old id then returns nothing.
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                issue_id,
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=ISSUE_STOP_GONE,
+                translation_placeholders={"stop": self.subentry.title, "stop_id": config.stop_id},
+            )
             raise UpdateFailed(f"Digitransit doesn't know stop {config.stop_id}")
+        ir.async_delete_issue(self.hass, DOMAIN, issue_id)
         return parse_departures(stop, config, self.config_entry.runtime_data.texts.language, dt_util.utcnow())

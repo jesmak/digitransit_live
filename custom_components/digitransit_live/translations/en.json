@@ -178,6 +178,12 @@
       }
     }
   },
+  "issues": {
+    "stop_gone": {
+      "title": "Stop {stop} is gone from Digitransit",
+      "description": "Digitransit no longer knows the stop {stop} ({stop_id}), so its departures can't be fetched. Regions sometimes change their stop ids. Remove the stop on the integration page and add it again from the map."
+    }
+  },
   "selector": {
     "language": {
       "options": {
