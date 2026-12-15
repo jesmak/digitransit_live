@@ -1,0 +1,17 @@
+get_next_stop:
+  fields:
+    trip:
+      required: true
+      example: "Lappeenranta:Ma-Pe_talvi_2026-2027_4_0_090000_093500_0"
+      selector:
+        text:
+    service_date:
+      required: true
+      example: "2026-09-15"
+      selector:
+        date:
+    stop:
+      required: true
+      example: "Lappeenranta:205275"
+      selector:
+        text:

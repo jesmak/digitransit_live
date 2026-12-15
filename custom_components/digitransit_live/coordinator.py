@@ -9,9 +9,11 @@ the routing API.
 from __future__ import annotations
 
 import logging
+import math
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from itertools import batched
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
@@ -33,12 +35,26 @@ from .const import (
 from .departures import DeparturesConfig, StopDepartures, parse_departures
 from .geo import Area
 from .mqtt import DigitransitMqtt
+from .routes import TripRoute, parse_routes
 from .texts import Texts
-from .vehicles import VehicleFeedConfig, VehicleStore, build_vehicle_features
+from .trails import Trails
+from .vehicles import (
+    MAX_SPEED_KMH,
+    TRAIL_GAP_KM,
+    VehicleExtras,
+    VehicleFeedConfig,
+    VehicleReport,
+    VehicleStore,
+    build_vehicle_features,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 ISSUE_STOP_GONE = "stop_gone"
+
+# Trips whose routes are asked for in one request, some ten kilobytes each.
+ROUTES_PER_REQUEST = 20
+ROUTE_RETRY_SECONDS = 60
 
 
 def stop_gone_issue_id(subentry_id: str) -> str:
@@ -52,7 +68,7 @@ class DigitransitRuntimeData:
     stores: dict[str, VehicleStore]
     # None when there are no feeds, so there's nothing to subscribe to.
     mqtt: DigitransitMqtt | None
-    # None without an API key, which only stop departures need.
+    # None without an API key, which stop departures, routes ahead and next stops need.
     routing: RoutingClient | None = None
     coordinators: dict[str, VehicleFeedCoordinator | DeparturesCoordinator] = field(default_factory=dict)
 
@@ -82,6 +98,14 @@ class VehicleFeedCoordinator(DataUpdateCoordinator[FeedData]):
         )
         self.subentry = subentry
         self.feed_config = VehicleFeedConfig.from_data(subentry.data)
+        self.trails: Trails | None = None
+        if self.feed_config.trail_minutes:
+            self.trails = Trails(self.feed_config.trail_minutes, MAX_SPEED_KMH, TRAIL_GAP_KM)
+            entry.runtime_data.stores[self.feed_config.feed_id].trails.append((self.feed_config, self.trails))
+        # By trip, None for a trip without a route to draw.
+        self._routes: dict[str, TripRoute | None] = {}
+        self._fetching_routes = False
+        self._routes_retry_at = 0.0
 
     @property
     def area(self) -> Area | None:
@@ -99,10 +123,40 @@ class VehicleFeedCoordinator(DataUpdateCoordinator[FeedData]):
             raise UpdateFailed("Not connected to the Digitransit MQTT broker")
 
         reports = store.recent(max_age_seconds, now)
-        return FeedData(
-            features=build_vehicle_features(reports, self.feed_config, runtime.texts),
-            updated=dt_util.utcnow(),
-        )
+        if self.feed_config.show_route_ahead and runtime.routing is not None:
+            self._fetch_missing_routes(runtime.routing, reports, store.trips(), now)
+        if self.trails:
+            self.trails.forget_old(now)
+        extras = VehicleExtras(self.trails, self._routes, next_stops=runtime.routing is not None)
+        features = await self.hass.async_add_executor_job(build_vehicle_features, reports, self.feed_config, runtime.texts, extras)
+        return FeedData(features=features, updated=dt_util.utcnow())
+
+    def _fetch_missing_routes(self, routing: RoutingClient, reports: list[VehicleReport], trips: set[str], now: float) -> None:
+        """Starts fetching the routes of new trips in the background, for the updates to come."""
+        self._routes = {trip: route for trip, route in self._routes.items() if trip in trips}
+        missing = {
+            report.trip: report.service_date
+            for report in reports
+            if report.trip and report.service_date and report.trip not in self._routes and self.feed_config.includes(report)
+        }
+        if missing and not self._fetching_routes and now >= self._routes_retry_at:
+            self._fetching_routes = True
+            self.config_entry.async_create_background_task(self.hass, self._async_fetch_routes(routing, missing), f"{self.name} routes")
+
+    async def _async_fetch_routes(self, routing: RoutingClient, trips: dict[str, date]) -> None:
+        try:
+            for batch in batched(trips.items(), ROUTES_PER_REQUEST, strict=False):
+                answer = await routing.trip_routes(dict(batch))
+                self._routes.update(await self.hass.async_add_executor_job(parse_routes, answer))
+        except DigitransitAuthError:
+            # Asking again would be refused too. A new key sets the entry up again.
+            self._routes_retry_at = math.inf
+            self.config_entry.async_start_reauth(self.hass)
+        except DigitransitError as err:
+            _LOGGER.warning("Fetching routes for %s failed: %s", self.name, err)
+            self._routes_retry_at = time.monotonic() + ROUTE_RETRY_SECONDS
+        finally:
+            self._fetching_routes = False
 
 
 class DeparturesCoordinator(DataUpdateCoordinator[StopDepartures]):

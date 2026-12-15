@@ -13,8 +13,10 @@ from collections.abc import Collection
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.typing import ConfigType
 
 from .api import RoutingClient
 from .const import CONF_API_KEY, CONF_FEED, CONF_LANGUAGE, DOMAIN, LANGUAGES, SUBENTRY_DEPARTURES, SUBENTRY_VEHICLES
@@ -27,10 +29,18 @@ from .coordinator import (
     stop_gone_issue_id,
 )
 from .mqtt import DigitransitMqtt
+from .services import async_setup_services
 from .texts import async_load_texts
 from .vehicles import VehicleReport, VehicleStore
 
 PLATFORMS = [Platform.SENSOR]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    async_setup_services(hass)
+    return True
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: DigitransitConfigEntry) -> bool:

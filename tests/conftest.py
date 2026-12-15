@@ -71,6 +71,27 @@ STOP = {
     ],
 }
 
+
+def trip_stop(stop_id: str, name: str, longitude: float, latitude: float, arrival: int, delay: int = 0) -> dict[str, Any]:
+    return {
+        "serviceDay": SERVICE_DAY,
+        "scheduledArrival": arrival,
+        "realtimeArrival": arrival + delay,
+        "stop": {"gtfsId": f"Lappeenranta:{stop_id}", "name": name, "lat": latitude, "lon": longitude},
+    }
+
+
+# The trip of vehicle_message(): east along a street, then north. Its stops are beside the street.
+TRIP_ID = "Lappeenranta:Ma-Pe_talvi_2026-2027_4_0_090000_093500_0"
+TRIP = {
+    "geometry": [[28.16, 61.05], [28.18, 61.05], [28.18, 61.06]],
+    "stoptimesForDate": [
+        trip_stop("1", "Kauppatori", 28.16, 61.0501, NOON),
+        trip_stop("205275", "Kirjasto", 28.175, 61.0501, NOON + 300, delay=60),
+        trip_stop("3", "Mäntylä", 28.1801, 61.06, NOON + 600, delay=60),
+    ],
+}
+
 # Every router's URL: new stops use "finland", stops added before regions existed may use the others.
 ROUTERS = ["hsl", "waltti", "varely", "finland"]
 
@@ -108,10 +129,11 @@ def vehicle_message(
     mode: str = "BUS",
     color: str = "",
     start_time: str = "09:00",
+    next_stop: str = "205275",
 ) -> tuple[str, bytes]:
     """A topic and payload shaped like Digitransit's (taken from a real Lappeenranta message)."""
     topic = (
-        f"/gtfsrt/vp/{feed}///{mode}/{line}/0/{headsign}/Ma-Pe_talvi_2026-2027_{line}_0_090000_093500_0/205275/"
+        f"/gtfsrt/vp/{feed}///{mode}/{line}/0/{headsign}/Ma-Pe_talvi_2026-2027_{line}_0_090000_093500_0/{next_stop}/"
         f"{start_time}/{vehicle_id}/61;28/01/47/74/{line}/{color}/"
     )
     message = gtfs_realtime_pb2.FeedMessage()
@@ -122,6 +144,7 @@ def vehicle_message(
     vehicle.vehicle.id = vehicle_id
     vehicle.vehicle.label = headsign
     vehicle.trip.route_id = line
+    vehicle.trip.start_date = "20260915"
     vehicle.position.latitude = latitude
     vehicle.position.longitude = longitude
     if bearing is not None:
@@ -172,6 +195,10 @@ def routing_api(aioclient_mock: AiohttpClientMocker) -> AiohttpClientMocker:
         query = data["query"]
         if "RegionStops" in query:
             result = {"stopsByBbox": REGION_STOPS}
+        elif "TripRoutes" in query:
+            result = {"t0": TRIP}
+        elif "TripStoptimes" in query:
+            result = {"trip": TRIP if data["variables"]["id"] == TRIP_ID else None}
         elif "StopDepartures" in query:
             result = {"stop": STOP if data["variables"]["id"] == STOP["gtfsId"] else None}
         else:

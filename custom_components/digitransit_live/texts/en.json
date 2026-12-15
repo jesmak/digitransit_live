@@ -2,6 +2,7 @@
   "line": "Line {line}",
   "departure": "Departure",
   "vehicle": "Vehicle",
+  "next_stop": "Next stop",
   "move_pin": "Move the pin to see other stops",
   "line_to": "Line {line} → {headsign}",
   "sort_line": "Line",

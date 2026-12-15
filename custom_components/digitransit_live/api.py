@@ -1,10 +1,13 @@
-"""Digitransit's routing API (GraphQL): regions, their stops, and stop departures.
+"""Digitransit's routing API (GraphQL): regions, their stops, stop departures, and trips' routes and times.
 
 Every request needs a subscription key, free from https://portal-api.digitransit.fi/.
 """
 
 from __future__ import annotations
 
+import json
+from collections.abc import Mapping
+from datetime import date
 from typing import Any
 
 import aiohttp
@@ -91,6 +94,28 @@ query StopDepartures($id: String!, $count: Int!) {
 }
 """
 
+# A trip's line on the map and its stops. Many trips are asked for at once, each under an alias.
+TRIP_ROUTE = """trip(id: %s) {
+    geometry
+    stoptimesForDate(serviceDate: %s) { stop { gtfsId lat lon } }
+  }"""
+
+TRIP_STOPTIMES = """
+query TripStoptimes($id: String!, $date: String!) {
+  trip(id: $id) {
+    stoptimesForDate(serviceDate: $date) {
+      serviceDay
+      scheduledArrival
+      realtimeArrival
+      stop {
+        gtfsId
+        name
+      }
+    }
+  }
+}
+"""
+
 
 class DigitransitError(Exception):
     """The routing API couldn't be reached, or it answered with an error."""
@@ -145,3 +170,18 @@ class RoutingClient:
         """The stop with its next departures, or None when the router doesn't know the stop."""
         data = await self.query(router, STOP_DEPARTURES, {"id": stop_id, "count": count})
         return data.get("stop")
+
+    async def trip_routes(self, trips: Mapping[str, date]) -> dict[str, dict[str, Any] | None]:
+        """Each trip's line and stops on its service date, or None for a trip the router doesn't know."""
+        # JSON string syntax is valid GraphQL.
+        fields = [
+            f"t{index}: {TRIP_ROUTE % (json.dumps(trip, ensure_ascii=False), json.dumps(day.strftime('%Y%m%d')))}"
+            for index, (trip, day) in enumerate(trips.items())
+        ]
+        data = await self.query(ROUTER, "query TripRoutes {\n  " + "\n  ".join(fields) + "\n}")
+        return {trip: data.get(f"t{index}") for index, trip in enumerate(trips)}
+
+    async def trip_stoptimes(self, trip: str, day: date) -> list[dict[str, Any]]:
+        """When a trip is at each of its stops, or nothing for a trip the router doesn't know."""
+        data = await self.query(ROUTER, TRIP_STOPTIMES, {"id": trip, "date": day.strftime("%Y%m%d")})
+        return (data.get("trip") or {}).get("stoptimesForDate") or []

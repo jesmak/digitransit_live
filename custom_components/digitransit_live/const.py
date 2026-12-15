@@ -19,7 +19,7 @@ MQTT_PORT: Final = 8883
 
 # Config entry
 CONF_LANGUAGE: Final = "language"
-# A Digitransit subscription key. Only stop departures need one.
+# A Digitransit subscription key, for what comes from the routing API: stop departures, routes ahead and next stops.
 CONF_API_KEY: Final = "api_key"
 
 # Config subentry types
@@ -33,6 +33,8 @@ CONF_USE_AREA: Final = "use_area"
 CONF_AREA: Final = "area"
 CONF_MAX_AGE_MINUTES: Final = "max_age_minutes"
 CONF_UPDATE_SECONDS: Final = "update_seconds"
+CONF_TRAIL_MINUTES: Final = "trail_minutes"
+CONF_SHOW_ROUTE_AHEAD: Final = "show_route_ahead"
 
 # Stop departure settings (config subentry data); lines and the update interval use the keys above.
 CONF_ROUTER: Final = "router"
@@ -70,6 +72,8 @@ MIN_UPDATE_SECONDS: Final = 15
 DEFAULT_UPDATE_SECONDS: Final = 15
 # A vehicle that hasn't reported for this long has finished its trip or lost its connection.
 DEFAULT_MAX_AGE_MINUTES: Final = 2
+DEFAULT_TRAIL_MINUTES: Final = 0
+MAX_TRAIL_MINUTES: Final = 120
 
 # Feeds on the Digitransit MQTT broker, by feed id (case-sensitive), from
 # https://digitransit.fi/en/developers/apis/5-realtime-api/vehicle-positions/digitransit-mqtt/
@@ -114,3 +118,9 @@ REGION_NAMES: Final[dict[str, str]] = {
     "PahkakankaanLiikenne": "Pahkakankaan Liikenne",
     "Viro": "Estonia",
 }
+
+# Actions
+SERVICE_GET_NEXT_STOP: Final = "get_next_stop"
+ATTR_TRIP: Final = "trip"
+ATTR_SERVICE_DATE: Final = "service_date"
+ATTR_STOP: Final = "stop"

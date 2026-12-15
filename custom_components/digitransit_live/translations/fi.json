@@ -10,7 +10,7 @@
         },
         "data_description": {
           "language": "Kieli, jolla syötteisiin kirjoitetaan tekstit, kuten \"Linja 4\" ja ponnahdusikkunan rivit.",
-          "api_key": "Tarvitaan vain pysäkkien lähtöihin. Maksuttoman avaimen saa osoitteesta portal-api.digitransit.fi."
+          "api_key": "Tarvitaan pysäkkien lähtöihin sekä ajoneuvojen tuleviin reitteihin ja seuraaviin pysäkkeihin. Maksuttoman avaimen saa osoitteesta portal-api.digitransit.fi."
         }
       },
       "reconfigure": {
@@ -21,7 +21,7 @@
         },
         "data_description": {
           "language": "Kieli, jolla syötteisiin kirjoitetaan tekstit, kuten \"Linja 4\" ja ponnahdusikkunan rivit.",
-          "api_key": "Tarvitaan vain pysäkkien lähtöihin. Maksuttoman avaimen saa osoitteesta portal-api.digitransit.fi."
+          "api_key": "Tarvitaan pysäkkien lähtöihin sekä ajoneuvojen tuleviin reitteihin ja seuraaviin pysäkkeihin. Maksuttoman avaimen saa osoitteesta portal-api.digitransit.fi."
         }
       },
       "reauth_confirm": {
@@ -60,6 +60,8 @@
             "use_area": "Rajaa alueeseen",
             "area": "Alue",
             "max_age_minutes": "Sijainnin enimmäisikä",
+            "trail_minutes": "Jäljen pituus",
+            "show_route_ahead": "Tuleva reitti",
             "update_seconds": "Päivitysväli"
           },
           "data_description": {
@@ -68,6 +70,8 @@
             "lines": "Linjanumerot, kuten 4 tai 8A. Jätä tyhjäksi, niin mukana ovat kaikki linjat.",
             "area": "Käytössä vain, kun \"Rajaa alueeseen\" on päällä.",
             "max_age_minutes": "Ajoneuvot, jotka eivät ole ilmoittaneet sijaintiaan tätä kauemmin, jätetään pois.",
+            "trail_minutes": "Valitun ajoneuvon jälki kartalla näyttää sen kulkeman reitin asetettujen minuuttien ajalta. Jäljet alkavat kertyä, kun ne otetaan käyttöön. 0 jättää jäljet pois.",
+            "show_route_ahead": "Valitun ajoneuvon loppureitti katkoviivana ja sen tulevat pysäkit. Tarvitsee Digitransitin API-avaimen.",
             "update_seconds": "Kuinka usein sensori päivitetään. Ajoneuvot ilmoittavat sijaintinsa noin kerran sekunnissa."
           }
         },
@@ -81,6 +85,8 @@
             "use_area": "Rajaa alueeseen",
             "area": "Alue",
             "max_age_minutes": "Sijainnin enimmäisikä",
+            "trail_minutes": "Jäljen pituus",
+            "show_route_ahead": "Tuleva reitti",
             "update_seconds": "Päivitysväli"
           },
           "data_description": {
@@ -89,6 +95,8 @@
             "lines": "Linjanumerot, kuten 4 tai 8A. Jätä tyhjäksi, niin mukana ovat kaikki linjat.",
             "area": "Käytössä vain, kun \"Rajaa alueeseen\" on päällä.",
             "max_age_minutes": "Ajoneuvot, jotka eivät ole ilmoittaneet sijaintiaan tätä kauemmin, jätetään pois.",
+            "trail_minutes": "Valitun ajoneuvon jälki kartalla näyttää sen kulkeman reitin asetettujen minuuttien ajalta. Jäljet alkavat kertyä, kun ne otetaan käyttöön. 0 jättää jäljet pois.",
+            "show_route_ahead": "Valitun ajoneuvon loppureitti katkoviivana ja sen tulevat pysäkit. Tarvitsee Digitransitin API-avaimen.",
             "update_seconds": "Kuinka usein sensori päivitetään. Ajoneuvot ilmoittavat sijaintinsa noin kerran sekunnissa."
           }
         }
@@ -97,7 +105,8 @@
         "name_required": "Nimi ei voi olla tyhjä.",
         "invalid_feed": "Syötteen tunnuksessa voi olla vain kirjaimia, numeroita, - ja _.",
         "invalid_line": "Linjanumerossa ei voi olla välilyöntejä eikä merkkejä /, # tai +.",
-        "area_radius": "Aseta säde vetämällä ympyrän reunaa kartalla."
+        "area_radius": "Aseta säde vetämällä ympyrän reunaa kartalla.",
+        "api_key_missing": "Tulevaan reittiin tarvitaan Digitransitin API-avain. Lisää se ensin integraation asetuksiin."
       },
       "abort": {
         "reconfigure_successful": "Syöte tallennettu."
@@ -198,6 +207,34 @@
         "service_changes": "Pysäkin omat ja sen linjojen liikennemuutokset",
         "all": "Pysäkin omat ja kaikki sen linjojen tiedotteet"
       }
+    }
+  },
+  "services": {
+    "get_next_stop": {
+      "name": "Hae seuraava pysäkki",
+      "description": "Palauttaa vuoron pysäkin ja arvioidun saapumisajan karttasyötteen ponnahdusikkunan riveinä. Karttakortti kutsuu tätä, kun ajoneuvon ponnahdusikkuna avataan.",
+      "fields": {
+        "trip": {
+          "name": "Vuoro",
+          "description": "Vuoron tunnus Digitransitissa."
+        },
+        "service_date": {
+          "name": "Liikennöintipäivä",
+          "description": "Päivä, jonka aikatauluun vuoro kuuluu."
+        },
+        "stop": {
+          "name": "Pysäkki",
+          "description": "Pysäkin tunnus Digitransitissa."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_available": {
+      "message": "Digitransit Live ei ole käytössä, tai siltä puuttuu API-avain."
+    },
+    "request_failed": {
+      "message": "Digitransit-pyyntö epäonnistui ({error})"
     }
   }
 }

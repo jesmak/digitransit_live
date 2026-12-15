@@ -9,8 +9,7 @@ from typing import Any
 
 from homeassistant.util import dt as dt_util
 
-# 5 decimals is about 1 m: enough for a map, and it stops GPS noise from changing the state.
-COORDINATE_DECIMALS = 5
+from .geo import COORDINATE_DECIMALS
 
 
 def point_feature(feature_id: str, latitude: float, longitude: float, properties: dict[str, Any]) -> dict[str, Any]:
@@ -26,6 +25,16 @@ def point_feature(feature_id: str, latitude: float, longitude: float, properties
                 round(float(latitude), COORDINATE_DECIMALS),
             ],
         },
+        "properties": {key: value for key, value in properties.items() if value not in (None, "", [])},
+    }
+
+
+def shape_feature(feature_id: str, geometry: dict[str, Any], properties: dict[str, Any]) -> dict[str, Any]:
+    """A LineString or MultiLineString feature. The geometry must already be rounded."""
+    return {
+        "type": "Feature",
+        "id": feature_id,
+        "geometry": geometry,
         "properties": {key: value for key, value in properties.items() if value not in (None, "", [])},
     }
 

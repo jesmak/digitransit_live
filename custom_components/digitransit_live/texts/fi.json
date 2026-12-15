@@ -2,6 +2,7 @@
   "line": "Linja {line}",
   "departure": "Lähtöaika",
   "vehicle": "Ajoneuvo",
+  "next_stop": "Seuraava pysäkki",
   "move_pin": "Siirrä merkkiä nähdäksesi muita pysäkkejä",
   "line_to": "Linja {line} → {headsign}",
   "sort_line": "Linja",

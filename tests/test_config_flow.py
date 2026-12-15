@@ -19,6 +19,8 @@ FEED = {
     "use_area": False,
     "area": LAPPEENRANTA_AREA,
     "max_age_minutes": 2,
+    "trail_minutes": 0,
+    "show_route_ahead": False,
     "update_seconds": 15,
 }
 
@@ -83,6 +85,18 @@ async def test_feed_validation(hass: HomeAssistant) -> None:
 
     result = await add_feed(hass, entry, FEED | {"use_area": True, "area": {"latitude": 61.0, "longitude": 28.1}})
     assert result["errors"] == {"area": "area_radius"}
+
+
+async def test_the_route_ahead_needs_an_api_key(hass: HomeAssistant, routing_api: AiohttpClientMocker, fake_mqtt: type[FakeMqtt]) -> None:
+    values = FEED | {"trail_minutes": 30, "show_route_ahead": True}
+    entry = await setup_entry(hass)
+    result = await add_feed(hass, entry, values)
+    assert result["errors"] == {"show_route_ahead": "api_key_missing"}
+
+    hass.config_entries.async_update_entry(entry, data={"language": "fi", "api_key": "key"})
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], values)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert (result["data"]["trail_minutes"], result["data"]["show_route_ahead"]) == (30, True)
 
 
 async def test_reconfiguring_a_feed(hass: HomeAssistant, fake_mqtt: type[FakeMqtt]) -> None:
