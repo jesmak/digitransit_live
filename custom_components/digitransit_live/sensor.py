@@ -60,7 +60,7 @@ class MapFeedSensor(CoordinatorEntity[VehicleFeedCoordinator], SensorEntity):
     def native_value(self) -> int | None:
         if self.coordinator.data is None:
             return None
-        return len(self.coordinator.data.features)
+        return sum(feature["geometry"]["type"] == "Point" for feature in self.coordinator.data.features)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

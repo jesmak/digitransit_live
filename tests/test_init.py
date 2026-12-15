@@ -11,6 +11,7 @@ from freezegun.api import FrozenDateTimeFactory
 from homeassistant.config_entries import ConfigEntryState, ConfigSubentry, ConfigSubentryData
 from homeassistant.const import MATCH_ALL, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
@@ -18,7 +19,7 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from custom_components.digitransit_live.const import DOMAIN, ROUTING_API
 from custom_components.digitransit_live.sensor import DeparturesSensor, MapFeedSensor
 
-from .conftest import LAPPEENRANTA_AREA, FakeMqtt, vehicle_message
+from .conftest import LAPPEENRANTA_AREA, TRIP_ID, FakeMqtt, vehicle_message
 
 
 def feed_entry(hass: HomeAssistant) -> MockConfigEntry:
@@ -202,6 +203,98 @@ async def test_old_vehicles_are_dropped_and_a_silent_disconnected_feed_is_unavai
     await hass.async_block_till_done()
     assert hass.states.get("sensor.linja_4").state == "1", "still hearing vehicles"
     assert hass.states.get("sensor.tampere").state == STATE_UNAVAILABLE, "disconnected and silent"
+
+
+def route_entry(hass: HomeAssistant) -> MockConfigEntry:
+    data = {"feed": "Lappeenranta", "lines": [], "use_area": False, "max_age_minutes": 2, "update_seconds": 15}
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Digitransit",
+        data={"language": "fi", "api_key": "key"},
+        subentries_data=[
+            ConfigSubentryData(subentry_type="vehicles", title="Bussit", unique_id=None, data=data | {"show_route_ahead": True})
+        ],
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+async def test_a_trips_route_is_fetched_once(hass: HomeAssistant, fake_mqtt: type[FakeMqtt], routing_api: AiohttpClientMocker) -> None:
+    entry = route_entry(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    [client] = fake_mqtt.instances
+    for _ in range(3):
+        client.push(*vehicle_message(latitude=61.05, longitude=28.17))
+        await refresh_all(entry)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    state = hass.states.get("sensor.bussit")
+    assert state.state == "1", "a route isn't a vehicle"
+    assert [feature["id"] for feature in state.attributes["geojson"]["features"]] == [
+        "vehicle:Lappeenranta/90220",
+        "vehicle:Lappeenranta/90220/ahead",
+    ]
+    assert len(routing_api.mock_calls) == 1
+    assert f'"{TRIP_ID}"' in routing_api.mock_calls[0][2]["query"]
+
+
+async def test_a_key_refused_for_routes_asks_for_a_new_one_once(
+    hass: HomeAssistant, fake_mqtt: type[FakeMqtt], aioclient_mock: AiohttpClientMocker
+) -> None:
+    aioclient_mock.post(ROUTING_API.format(router="finland"), status=401)
+    entry = route_entry(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    for _ in range(2):
+        fake_mqtt.instances[0].push(*vehicle_message())
+        await refresh_all(entry)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert [flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()] == ["reauth"]
+    assert len(aioclient_mock.mock_calls) == 1
+    assert hass.states.get("sensor.bussit").state == "1", "the vehicles need no key"
+
+
+async def test_routes_are_asked_for_20_at_a_time_and_again_a_minute_after_an_error(
+    hass: HomeAssistant, fake_mqtt: type[FakeMqtt], aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    aioclient_mock.post(ROUTING_API.format(router="finland"), status=500)
+    entry = route_entry(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    async def requests_after_update(seconds: int) -> int:
+        freezer.tick(seconds)
+        for number in range(21):
+            topic, payload = vehicle_message(vehicle_id=f"9{number:02}")
+            fake_mqtt.instances[0].push(topic.replace("_090000_", f"_09{number:02}00_"), payload)
+        await refresh_all(entry)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        return len(aioclient_mock.mock_calls)
+
+    assert await requests_after_update(0) == 1, "the second batch waits too"
+    assert await requests_after_update(30) == 1
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(ROUTING_API.format(router="finland"), json={"data": {}})
+    assert await requests_after_update(31) == 2
+    assert [call[2]["query"].count("_093500_0") for call in aioclient_mock.mock_calls] == [20, 1]
+
+
+async def test_next_stop_action(hass: HomeAssistant, fake_mqtt: type[FakeMqtt], routing_api: AiohttpClientMocker) -> None:
+    async def get_next_stop() -> dict:
+        data = {"trip": TRIP_ID, "service_date": "2026-09-15", "stop": "Lappeenranta:3"}
+        return await hass.services.async_call(DOMAIN, "get_next_stop", data, blocking=True, return_response=True)
+
+    entry = route_entry(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    [details] = (await get_next_stop())["details"]
+    assert details["label"] == "Seuraava pysäkki"
+    assert details["value"].startswith("Mäntylä ")
+
+    hass.config_entries.async_update_entry(entry, data={"language": "fi"})
+    await hass.async_block_till_done()
+    with pytest.raises(ServiceValidationError):
+        await get_next_stop()
 
 
 def departures_entry(hass: HomeAssistant, stop: str = "HSL:1020453", **data: str) -> MockConfigEntry:

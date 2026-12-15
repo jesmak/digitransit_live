@@ -53,18 +53,22 @@ from .const import (
     CONF_MAX_AGE_MINUTES,
     CONF_REGION,
     CONF_ROUTER,
+    CONF_SHOW_ROUTE_AHEAD,
     CONF_STOP,
+    CONF_TRAIL_MINUTES,
     CONF_UPDATE_SECONDS,
     CONF_USE_AREA,
     DEFAULT_ALERTS,
     DEFAULT_DEPARTURE_UPDATE_SECONDS,
     DEFAULT_DEPARTURES,
     DEFAULT_MAX_AGE_MINUTES,
+    DEFAULT_TRAIL_MINUTES,
     DEFAULT_UPDATE_SECONDS,
     DOMAIN,
     FEEDS,
     LANGUAGES,
     MAX_DEPARTURES,
+    MAX_TRAIL_MINUTES,
     MIN_DEPARTURE_UPDATE_SECONDS,
     MIN_UPDATE_SECONDS,
     ROUTER,
@@ -196,6 +200,8 @@ class VehicleFeedFlow(ConfigSubentryFlow):
             errors = validate(data)
             if not title:
                 errors[CONF_NAME] = "name_required"
+            if data[CONF_SHOW_ROUTE_AHEAD] and not self._get_entry().data.get(CONF_API_KEY):
+                errors[CONF_SHOW_ROUTE_AHEAD] = "api_key_missing"
             if not errors:
                 data = clean(data)
                 if current is None:
@@ -205,7 +211,8 @@ class VehicleFeedFlow(ConfigSubentryFlow):
         if user_input is not None:
             values = user_input
         elif current is not None:
-            values = {CONF_NAME: current.title, **current.data}
+            # A feed from before a setting existed starts from its default.
+            values = {**self._defaults(), CONF_NAME: current.title, **current.data}
         else:
             values = self._defaults()
         return self.async_show_form(
@@ -223,6 +230,8 @@ class VehicleFeedFlow(ConfigSubentryFlow):
                 "radius": DEFAULT_RADIUS_M,
             },
             CONF_MAX_AGE_MINUTES: DEFAULT_MAX_AGE_MINUTES,
+            CONF_TRAIL_MINUTES: DEFAULT_TRAIL_MINUTES,
+            CONF_SHOW_ROUTE_AHEAD: False,
             CONF_UPDATE_SECONDS: DEFAULT_UPDATE_SECONDS,
         }
 
@@ -249,6 +258,10 @@ def feed_schema(texts: Texts) -> vol.Schema:
             vol.Required(CONF_MAX_AGE_MINUTES): NumberSelector(
                 NumberSelectorConfig(min=1, max=60, step=1, unit_of_measurement="min", mode=NumberSelectorMode.BOX)
             ),
+            vol.Required(CONF_TRAIL_MINUTES): NumberSelector(
+                NumberSelectorConfig(min=0, max=MAX_TRAIL_MINUTES, step=1, unit_of_measurement="min", mode=NumberSelectorMode.BOX)
+            ),
+            vol.Required(CONF_SHOW_ROUTE_AHEAD): BooleanSelector(),
             vol.Required(CONF_UPDATE_SECONDS): NumberSelector(
                 NumberSelectorConfig(min=MIN_UPDATE_SECONDS, max=3600, step=1, unit_of_measurement="s", mode=NumberSelectorMode.BOX)
             ),
@@ -271,6 +284,7 @@ def clean(data: dict[str, Any]) -> dict[str, Any]:
     data[CONF_FEED] = str(data[CONF_FEED]).strip()
     data[CONF_LINES] = list(dict.fromkeys(str(line).strip() for line in data.get(CONF_LINES) or []))
     data[CONF_MAX_AGE_MINUTES] = int(data[CONF_MAX_AGE_MINUTES])
+    data[CONF_TRAIL_MINUTES] = int(data[CONF_TRAIL_MINUTES])
     data[CONF_UPDATE_SECONDS] = int(data[CONF_UPDATE_SECONDS])
     if not data[CONF_USE_AREA]:
         # Without the area enabled the feed covers every vehicle; don't keep a stale circle around.

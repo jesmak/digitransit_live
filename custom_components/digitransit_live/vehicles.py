@@ -15,17 +15,35 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import date, datetime
 from typing import Any
 
 from google.protobuf.message import DecodeError
 from google.transit import gtfs_realtime_pb2
+from homeassistant.util import dt as dt_util
 
-from .const import CONF_AREA, CONF_FEED, CONF_LINES, CONF_MAX_AGE_MINUTES, DEFAULT_MAX_AGE_MINUTES
+from .const import (
+    ATTR_SERVICE_DATE,
+    ATTR_STOP,
+    ATTR_TRIP,
+    CONF_AREA,
+    CONF_FEED,
+    CONF_LINES,
+    CONF_MAX_AGE_MINUTES,
+    CONF_SHOW_ROUTE_AHEAD,
+    CONF_TRAIL_MINUTES,
+    DEFAULT_MAX_AGE_MINUTES,
+    DEFAULT_TRAIL_MINUTES,
+    DOMAIN,
+    SERVICE_GET_NEXT_STOP,
+)
 from .feed import iso_from_epoch_ms, point_feature, row
 from .geo import Area
+from .routes import TripRoute, route_ahead_feature
 from .texts import Texts
+from .trails import TrailPoint, Trails
 
 TOPIC_PREFIX = "/gtfsrt/vp"
 
@@ -44,6 +62,11 @@ STATIONARY_SPEED_MPS = 0.5
 # Reports older than this are dropped from memory, whatever the feeds' own age limits are.
 STORE_RETENTION_SECONDS = 3600
 
+# Faster than anything on the broker, trains included, so a position that would take this is a GPS error.
+MAX_SPEED_KMH = 250
+# Between positions further apart than this, as after a lost connection, a trail has a gap.
+TRAIL_GAP_KM = 1
+
 HEX_COLOR = re.compile(r"^[0-9a-fA-F]{6}$")
 # A long-distance train's short name is letters and a number ("IC 29", "PYO 274"); a commuter train's is a letter.
 LONG_DISTANCE_TRAIN = re.compile(r"^[A-Z]+ ?\d+$")
@@ -60,6 +83,8 @@ class TopicInfo:
     mode: str
     route_id: str
     headsign: str
+    trip_id: str
+    next_stop: str
     start_time: str
     vehicle_id: str
     short_name: str
@@ -75,6 +100,8 @@ def parse_topic(topic: str) -> TopicInfo | None:
         mode=parts[6],
         route_id=parts[7],
         headsign=parts[9],
+        trip_id=parts[10],
+        next_stop=parts[11],
         start_time=parts[12],
         vehicle_id=parts[13],
         short_name=parts[18],
@@ -102,6 +129,15 @@ class VehicleReport:
     timestamp: int | None
     # time.monotonic() when the message arrived.
     received_at: float
+    # The trip and its next stop by their ids in the routing API. Empty when the vehicle doesn't tell them.
+    trip: str
+    next_stop: str
+    service_date: date | None
+
+    @property
+    def key(self) -> str:
+        """The id of the vehicle's feature."""
+        return f"vehicle:{self.feed_id}/{self.vehicle_id}"
 
 
 def decode_report(topic: str, payload: bytes, received_at: float) -> VehicleReport | None:
@@ -138,8 +174,18 @@ def decode_report(topic: str, payload: bytes, received_at: float) -> VehicleRepo
             speed_mps=position.speed if position.HasField("speed") and math.isfinite(position.speed) else None,
             timestamp=vehicle.timestamp or None,
             received_at=received_at,
+            trip=f"{info.feed_id}:{trip_id}" if (trip_id := vehicle.trip.trip_id or info.trip_id) else "",
+            next_stop=f"{info.feed_id}:{info.next_stop}" if info.next_stop else "",
+            service_date=service_date(vehicle.trip.start_date),
         )
     return None
+
+
+def service_date(value: str) -> date | None:
+    try:
+        return datetime.strptime(value, "%Y%m%d").date()
+    except ValueError:
+        return None
 
 
 def wall_clock(gtfs_time: str) -> str:
@@ -150,16 +196,29 @@ def wall_clock(gtfs_time: str) -> str:
     return f"{int(hours) % 24:02d}:{minutes}"
 
 
+def report_point(report: VehicleReport) -> TrailPoint:
+    return TrailPoint(report.received_at, report.longitude, report.latitude)
+
+
 class VehicleStore:
     """The latest report of every vehicle in one feed. Used only from the event loop."""
 
     def __init__(self) -> None:
         self._reports: dict[str, VehicleReport] = {}
         self.last_received: float | None = None
+        # Of the feeds that show trails, each with only the vehicles in its feed.
+        self.trails: list[tuple[VehicleFeedConfig, Trails]] = []
 
     def update(self, report: VehicleReport) -> None:
         self._reports[report.vehicle_id] = report
         self.last_received = report.received_at
+        for config, trails in self.trails:
+            if config.includes(report):
+                trails.add(report.key, [report_point(report)])
+
+    def trips(self) -> set[str]:
+        """The trip of every vehicle still in memory."""
+        return {report.trip for report in self._reports.values()}
 
     def recent(self, max_age_seconds: float, now: float) -> list[VehicleReport]:
         """Reports received within `max_age_seconds`, by line and vehicle."""
@@ -179,6 +238,8 @@ class VehicleFeedConfig:
     lines: frozenset[str]  # upper case; empty = every line
     area: Area | None
     max_age_minutes: float
+    trail_minutes: int = DEFAULT_TRAIL_MINUTES  # 0 = no trails
+    show_route_ahead: bool = False
 
     @classmethod
     def from_data(cls, data: Mapping[str, Any]) -> VehicleFeedConfig:
@@ -188,15 +249,35 @@ class VehicleFeedConfig:
             lines=frozenset(str(line).strip().upper() for line in data.get(CONF_LINES) or ()),
             area=Area.from_selector(data[CONF_AREA]) if data.get(CONF_AREA) else None,
             max_age_minutes=float(data.get(CONF_MAX_AGE_MINUTES, DEFAULT_MAX_AGE_MINUTES)),
+            trail_minutes=int(data.get(CONF_TRAIL_MINUTES, DEFAULT_TRAIL_MINUTES)),
+            show_route_ahead=bool(data.get(CONF_SHOW_ROUTE_AHEAD, False)),
         )
 
+    def includes(self, report: VehicleReport) -> bool:
+        if self.lines and report.line.upper() not in self.lines:
+            return False
+        return self.area is None or self.area.contains(report.latitude, report.longitude)
 
-def build_vehicle_features(reports: list[VehicleReport], config: VehicleFeedConfig, texts: Texts) -> list[dict[str, Any]]:
+
+@dataclass(frozen=True)
+class VehicleExtras:
+    """What a feed's vehicles can have besides their position."""
+
+    trails: Trails | None = None
+    # By trip.
+    routes: Mapping[str, TripRoute | None] = field(default_factory=dict)
+    # Whether the next stop's time can be looked up, which takes an API key.
+    next_stops: bool = False
+
+
+def build_vehicle_features(
+    reports: Sequence[VehicleReport], config: VehicleFeedConfig, texts: Texts, extras: VehicleExtras | None = None
+) -> list[dict[str, Any]]:
+    """A point for each vehicle, followed by its trail and its route ahead when the feed has them."""
+    extras = extras or VehicleExtras()
     features = []
     for report in reports:
-        if config.lines and report.line.upper() not in config.lines:
-            continue
-        if config.area is not None and not config.area.contains(report.latitude, report.longitude):
+        if not config.includes(report):
             continue
 
         destination = f"→ {report.headsign}" if report.headsign else None
@@ -219,7 +300,7 @@ def build_vehicle_features(reports: list[VehicleReport], config: VehicleFeedConf
 
         features.append(
             point_feature(
-                f"vehicle:{report.feed_id}/{report.vehicle_id}",
+                report.key,
                 report.latitude,
                 report.longitude,
                 {
@@ -233,7 +314,42 @@ def build_vehicle_features(reports: list[VehicleReport], config: VehicleFeedConf
                     "label": destination,
                     "color": report.color,
                     "details": details,
+                    "detail_action": next_stop_action(report) if extras.next_stops else None,
                 },
             )
         )
+        if extras.trails is not None and (trail := extras.trails.feature(report.key, kind, report_point(report))):
+            features.append(trail)
+        if route := extras.routes.get(report.trip):
+            ahead = route_ahead_feature(route, report.key, kind, report.longitude, report.latitude, report.next_stop)
+            if ahead:
+                features.append(ahead)
     return features
+
+
+def next_stop_action(report: VehicleReport) -> dict[str, Any] | None:
+    """Looks up the next stop's name and time. The card calls it again when the stop in it changes."""
+    if not report.trip or not report.next_stop or report.service_date is None:
+        return None
+    return {
+        "action": f"{DOMAIN}.{SERVICE_GET_NEXT_STOP}",
+        "data": {ATTR_TRIP: report.trip, ATTR_SERVICE_DATE: report.service_date.isoformat(), ATTR_STOP: report.next_stop},
+    }
+
+
+def next_stop_details(stoptimes: Sequence[Mapping[str, Any]], stop_id: str, texts: Texts) -> list[dict[str, Any]]:
+    """A row with the stop's name and the estimated time there, or no rows when the trip doesn't have the stop."""
+    found = []
+    for stoptime in stoptimes:
+        stop = stoptime.get("stop") or {}
+        seconds = stoptime.get("realtimeArrival")
+        if seconds is None:
+            seconds = stoptime.get("scheduledArrival")
+        if stop.get("gtfsId") == stop_id and stoptime.get("serviceDay") is not None and seconds is not None:
+            found.append((dt_util.utc_from_timestamp(stoptime["serviceDay"] + seconds), str(stop.get("name") or "")))
+    if not found:
+        return []
+    # A circular line has the stop twice, and the vehicle is on its way to the one nearest to now.
+    now = dt_util.utcnow()
+    arrival, name = min(found, key=lambda item: abs(item[0] - now))
+    return [row(texts("next_stop"), f"{name} {dt_util.as_local(arrival):%H:%M}".strip())]

@@ -4,24 +4,30 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from freezegun.api import FrozenDateTimeFactory
+from homeassistant.util import dt as dt_util
 
 from custom_components.digitransit_live import mqtt
 from custom_components.digitransit_live.geo import Area
 from custom_components.digitransit_live.texts import load_texts
+from custom_components.digitransit_live.trails import Trails
 from custom_components.digitransit_live.vehicles import (
+    VehicleExtras,
     VehicleFeedConfig,
     VehicleStore,
     build_vehicle_features,
     decode_report,
     feed_topic,
+    next_stop_details,
     parse_topic,
 )
 
-from .conftest import LAPPEENRANTA_AREA, vehicle_message
+from .conftest import LAPPEENRANTA_AREA, TRIP, TRIP_ID, vehicle_message
 
 REAL_TOPIC = "/gtfsrt/vp/Lappeenranta///BUS/4/0/Mäntylä/Ma-Pe_talvi_2026-2027_4_0_090000_093500_0/205275/09:00/90220/61;28/01/47/74/4//"
 
@@ -156,3 +162,55 @@ def test_a_message_that_cannot_be_read_does_not_stop_the_connection(
         client._handle_message(None, None, message)
     warnings = [record for record in caplog.records if record.levelno == logging.WARNING]
     assert len(warnings) == 1, "once, not for every message"
+
+
+def test_a_trail_is_kept_of_every_report_and_drawn_behind_the_vehicle() -> None:
+    store = VehicleStore()
+    trails = Trails(10, 250, 1)
+    store.trails.append((config(), trails))
+    for seconds, longitude in [(0, 28.17), (1, 28.1701), (30, 28.175), (60, 28.18)]:
+        store.update(decode_report(*vehicle_message(longitude=longitude, latitude=61.05), 1000.0 + seconds))
+    trails.forget_old(1060.0)
+    point, trail = build_vehicle_features(store.recent(120, 1060.0), config(), load_texts("en"), VehicleExtras(trails))
+    assert trail["id"] == f"{point['id']}/trail"
+    assert trail["geometry"]["coordinates"] == [[28.17, 61.05], [28.18, 61.05]]
+    assert trail["properties"] == {"kind": "bus", "point": point["id"], "selected_only": True}
+
+
+def test_a_trail_is_kept_only_of_the_feeds_own_vehicles() -> None:
+    store = VehicleStore()
+    by_line, by_area = Trails(10, 250, 1), Trails(10, 250, 1)
+    store.trails += [(config(lines=frozenset({"5"})), by_line), (config(area=Area(61.058, 28.186, 5)), by_area)]
+    store.update(decode_report(*vehicle_message(latitude=61.058, longitude=28.186), 1000.0))
+    assert not by_line.points
+    assert len(by_area.points) == 1
+
+
+def test_the_next_stop_is_looked_up_only_with_everything_it_takes() -> None:
+    def action(extras: VehicleExtras, **message) -> dict | None:
+        report = decode_report(*vehicle_message(**message), 0)
+        return build_vehicle_features([report], config(), load_texts("en"), extras)[0]["properties"].get("detail_action")
+
+    assert action(VehicleExtras(next_stops=True)) == {
+        "action": "digitransit_live.get_next_stop",
+        "data": {"trip": TRIP_ID, "service_date": "2026-09-15", "stop": "Lappeenranta:205275"},
+    }
+    assert action(VehicleExtras(next_stops=True), next_stop="") is None
+    assert action(VehicleExtras()) is None, "no API key"
+
+
+def test_the_next_stops_row_has_the_estimated_time(freezer: FrozenDateTimeFactory) -> None:
+    stoptimes = TRIP["stoptimesForDate"]
+    texts = load_texts("fi")
+    freezer.move_to(datetime(2026, 9, 15, 9, 4, tzinfo=UTC))
+    [details] = next_stop_details(stoptimes, "Lappeenranta:205275", texts)
+    assert details["label"] == "Seuraava pysäkki"
+    # 12.06 in Finland. Tests run in Home Assistant's default time zone.
+    assert details["value"] == f"Kirjasto {dt_util.as_local(datetime(2026, 9, 15, 9, 6, tzinfo=UTC)):%H:%M}"
+    assert next_stop_details(stoptimes, "Lappeenranta:unknown", texts) == []
+
+    again = [stoptimes[0], *stoptimes[1:], stoptimes[0] | {"realtimeArrival": stoptimes[0]["realtimeArrival"] + 3600}]
+    freezer.move_to(datetime(2026, 9, 15, 9, 55, tzinfo=UTC))
+    assert next_stop_details(again, "Lappeenranta:1", texts)[0]["value"].endswith(
+        f"{dt_util.as_local(datetime(2026, 9, 15, 10, 0, tzinfo=UTC)):%H:%M}"
+    ), "a circular line is on its way to the stop's second time"

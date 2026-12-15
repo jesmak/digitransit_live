@@ -21,7 +21,8 @@ Lahti, Lappeenranta, Joensuu, Pori, Vaasa, Kouvola and Kotka. The broker needs n
 vehicles are not on it.
 
 It also has **stop departure sensors**: the next departures from any stop in Finland, HSL included, with real-time
-estimates from Digitransit's routing API. They need a free Digitransit API key; vehicle feeds don't.
+estimates from Digitransit's routing API. They need a free Digitransit API key. Vehicle feeds work without one, but with
+it they can also show a vehicle's route ahead and its next stop.
 
 ## Installation
 
@@ -44,10 +45,10 @@ estimates from Digitransit's routing API. They need a free Digitransit API key; 
 
 ### Integration
 
-| Name     | Type     | Description                                                   | Default                                                   |
-| -------- | -------- | ------------------------------------------------------------- | --------------------------------------------------------- |
-| language | enum     | Language of the texts written into feeds, `fi` or `en`        | Home Assistant's language if it is one of them, else `en` |
-| API key  | password | Digitransit subscription key, needed only for stop departures |                                                           |
+| Name     | Type     | Description                                                                                  | Default                                                   |
+| -------- | -------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| language | enum     | Language of the texts written into feeds, `fi` or `en`                                       | Home Assistant's language if it is one of them, else `en` |
+| API key  | password | Digitransit subscription key, needed for stop departures and vehicles' routes and next stops |                                                           |
 
 Get an API key by registering at [portal-api.digitransit.fi](https://portal-api.digitransit.fi/) and subscribing to
 the routing API. The key is checked when you save it.
@@ -64,9 +65,18 @@ Add with **Add vehicle feed** on the integration page. Every feed creates one se
 | Limit to an area     | boolean | Only vehicles inside the area                                                     | off         |
 | Area                 | circle  | Centre and radius, picked on a map                                                | home, 10 km |
 | Maximum position age | minutes | Vehicles that haven't reported for longer are left out                            | 2           |
+| Trail length         | minutes | How long a trail the selected vehicle has behind it, 0–120, where 0 leaves it out | 0           |
+| Route ahead          | boolean | The rest of the selected vehicle's route and its coming stops. Needs an API key   | off         |
 | Update interval      | seconds | How often the sensor is updated, at least 15. Vehicles report about once a second | 15          |
 
-Large regions have hundreds of vehicles. Limit big feeds with lines or an area, so the sensor stays small.
+Large regions have hundreds of vehicles. Limit big feeds with lines or an area, so the sensor stays small. Trails and
+routes ahead make each vehicle larger still.
+
+The broker has only each vehicle's latest position, so trails grow from when they are turned on and start over when Home
+Assistant restarts. In a feed limited to an area, they start where a vehicle comes into it. The route ahead is the one
+in the timetable data, drawn along the streets to the last stop, or straight from stop to stop when the data has no line
+for the trip. So a vehicle on a detour is off its line, and one more than 500 metres from where its trip should be gets
+no route ahead. Both need map-feed-card 2.0.0 or newer, which shows them only while the vehicle is selected.
 
 ### Stop departures
 
@@ -120,6 +130,8 @@ The state is the number of vehicles in the feed. The attributes follow the
 Each vehicle is named by its line and destination ("Line 4 → Mäntylä"), with its line number as the badge and its
 destination as the label beside it. A train is named by its own name instead ("IC 29 → Oulu"), and one with a number
 in its name is drawn as a long-distance train. Each vehicle has its heading, speed, trip departure time and vehicle id.
+With an API key, map-feed-card also shows the next stop of the vehicle you select and the estimated time there. It looks
+them up with the action `digitransit_live.get_next_stop`, again whenever the next stop changes.
 
 None of the attributes are stored in the recorder. Every report carries a new time, so while any vehicle is reporting
 the sensor is written on every update interval, and you may want to exclude it from the recorder. An empty feed, or
@@ -218,8 +230,11 @@ One MQTT connection to `mqtt.digitransit.fi` (TLS, port 8883) serves every feed.
 `/gtfsrt/vp/<feed id>/#`: one GTFS Realtime vehicle position per message, with the line number and destination in the
 topic. Line and area filters are applied in Home Assistant.
 
-Stop departures come from Digitransit's routing API: one GraphQL request per stop per update interval to
-`api.digitransit.fi/routing/v2/finland/gtfs/v1`, with the API key in the `digitransit-subscription-key` header. The
+Routes ahead come from Digitransit's routing API, the same as stop departures. Each trip's route is fetched once, up to
+20 trips in a request, and kept until its vehicle starts another trip or goes silent for an hour.
+
+Stop departures come from Digitransit's routing API, with one GraphQL request per stop per update interval to
+`api.digitransit.fi/routing/v2/finland/gtfs/v1` and the API key in the `digitransit-subscription-key` header. The
 `finland` router covers every region with the same real-time estimates as the regional routers. While you add a stop,
 the regions and the chosen region's stops come from the same API, one request each; the widest region has about 35,000
 stops, a few megabytes. The pin starts where the stops are densest: they're counted in half-kilometre squares and the
@@ -252,6 +267,8 @@ python3.14 -m venv .venv
 | `mqtt.py`                           | The broker connection (paho-mqtt in its own thread)                 |
 | `vehicles.py`                       | Topics and messages → vehicle reports → feed items                  |
 | `api.py`                            | The routing API client (GraphQL)                                    |
+| `trails.py`, `routes.py`            | The trails behind vehicles, and their routes ahead                  |
+| `services.py`                       | The action that looks up a vehicle's next stop                      |
 | `departures.py`                     | Stop departures, regions and the stops nearest a point              |
 | `coordinator.py`                    | Turning recent reports into feeds, and fetching departures          |
 | `sensor.py`                         | The feed and departure sensors                                      |
