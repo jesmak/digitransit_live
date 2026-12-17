@@ -65,14 +65,14 @@
             "update_seconds": "Päivitysväli"
           },
           "data_description": {
-            "name": "Myös syötteen sensorin nimi.",
+            "name": "Myös syötteen anturin nimi.",
             "feed": "Alueen syöte Digitransitissa. Valitse listasta tai kirjoita muu syötteen tunnus.",
             "lines": "Linjanumerot, kuten 4 tai 8A. Jätä tyhjäksi, niin mukana ovat kaikki linjat.",
             "area": "Käytössä vain, kun \"Rajaa alueeseen\" on päällä.",
             "max_age_minutes": "Ajoneuvot, jotka eivät ole ilmoittaneet sijaintiaan tätä kauemmin, jätetään pois.",
             "trail_minutes": "Valitun ajoneuvon jälki kartalla näyttää sen kulkeman reitin asetettujen minuuttien ajalta. Jäljet alkavat kertyä, kun ne otetaan käyttöön. 0 jättää jäljet pois.",
             "show_route_ahead": "Valitun ajoneuvon loppureitti katkoviivana ja sen tulevat pysäkit. Tarvitsee Digitransitin API-avaimen.",
-            "update_seconds": "Kuinka usein sensori päivitetään. Ajoneuvot ilmoittavat sijaintinsa noin kerran sekunnissa."
+            "update_seconds": "Kuinka usein anturi päivitetään. Ajoneuvot ilmoittavat sijaintinsa noin kerran sekunnissa."
           }
         },
         "reconfigure": {
@@ -90,14 +90,14 @@
             "update_seconds": "Päivitysväli"
           },
           "data_description": {
-            "name": "Myös syötteen sensorin nimi.",
+            "name": "Myös syötteen anturin nimi.",
             "feed": "Alueen syöte Digitransitissa. Valitse listasta tai kirjoita muu syötteen tunnus.",
             "lines": "Linjanumerot, kuten 4 tai 8A. Jätä tyhjäksi, niin mukana ovat kaikki linjat.",
             "area": "Käytössä vain, kun \"Rajaa alueeseen\" on päällä.",
             "max_age_minutes": "Ajoneuvot, jotka eivät ole ilmoittaneet sijaintiaan tätä kauemmin, jätetään pois.",
             "trail_minutes": "Valitun ajoneuvon jälki kartalla näyttää sen kulkeman reitin asetettujen minuuttien ajalta. Jäljet alkavat kertyä, kun ne otetaan käyttöön. 0 jättää jäljet pois.",
             "show_route_ahead": "Valitun ajoneuvon loppureitti katkoviivana ja sen tulevat pysäkit. Tarvitsee Digitransitin API-avaimen.",
-            "update_seconds": "Kuinka usein sensori päivitetään. Ajoneuvot ilmoittavat sijaintinsa noin kerran sekunnissa."
+            "update_seconds": "Kuinka usein anturi päivitetään. Ajoneuvot ilmoittavat sijaintinsa noin kerran sekunnissa."
           }
         }
       },
@@ -151,7 +151,7 @@
           },
           "data_description": {
             "stop": "Pysäkit ovat usein pareittain kadun eri puolilla.",
-            "departures": "Kuinka monta seuraavaa lähtöä sensori listaa.",
+            "departures": "Kuinka monta seuraavaa lähtöä anturi listaa.",
             "lines": "Linjanumerot, kuten 4 tai 8A. Jätä tyhjäksi, niin mukana ovat kaikki linjat.",
             "update_seconds": "Kuinka usein lähdöt haetaan, vähintään 30 sekunnin välein.",
             "alerts": "Linjan tiedote voi koskea mitä tahansa linjan pysäkkiä. Liikennemuutoksia ovat poikkeusreitit, peruttu tai harvennettu liikenne ja viivästykset."
@@ -167,7 +167,7 @@
             "alerts": "Häiriötiedotteet"
           },
           "data_description": {
-            "departures": "Kuinka monta seuraavaa lähtöä sensori listaa.",
+            "departures": "Kuinka monta seuraavaa lähtöä anturi listaa.",
             "lines": "Linjanumerot, kuten 4 tai 8A. Jätä tyhjäksi, niin mukana ovat kaikki linjat.",
             "update_seconds": "Kuinka usein lähdöt haetaan, vähintään 30 sekunnin välein.",
             "alerts": "Linjan tiedote voi koskea mitä tahansa linjan pysäkkiä. Liikennemuutoksia ovat poikkeusreitit, peruttu tai harvennettu liikenne ja viivästykset."
