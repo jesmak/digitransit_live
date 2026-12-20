@@ -106,6 +106,7 @@ class VehicleFeedCoordinator(DataUpdateCoordinator[FeedData]):
         self._routes: dict[str, TripRoute | None] = {}
         self._fetching_routes = False
         self._routes_retry_at = 0.0
+        self._routes_failing = False
 
     @property
     def area(self) -> Area | None:
@@ -148,12 +149,18 @@ class VehicleFeedCoordinator(DataUpdateCoordinator[FeedData]):
             for batch in batched(trips.items(), ROUTES_PER_REQUEST, strict=False):
                 answer = await routing.trip_routes(dict(batch))
                 self._routes.update(await self.hass.async_add_executor_job(parse_routes, answer))
+            if self._routes_failing:
+                _LOGGER.info("Fetching routes for %s works again", self.name)
+                self._routes_failing = False
         except DigitransitAuthError:
             # Asking again would be refused too. A new key sets the entry up again.
             self._routes_retry_at = math.inf
             self.config_entry.async_start_reauth(self.hass)
         except DigitransitError as err:
-            _LOGGER.warning("Fetching routes for %s failed: %s", self.name, err)
+            # A warning when the outage starts, so a lasting one shows in the log without filling it.
+            log = _LOGGER.debug if self._routes_failing else _LOGGER.warning
+            log("Fetching routes for %s failed: %s", self.name, err)
+            self._routes_failing = True
             self._routes_retry_at = time.monotonic() + ROUTE_RETRY_SECONDS
         finally:
             self._fetching_routes = False

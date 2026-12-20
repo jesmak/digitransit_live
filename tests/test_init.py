@@ -280,6 +280,36 @@ async def test_routes_are_asked_for_20_at_a_time_and_again_a_minute_after_an_err
     assert [call[2]["query"].count("_093500_0") for call in aioclient_mock.mock_calls] == [20, 1]
 
 
+async def test_routes_failing_for_a_while_warn_once(
+    hass: HomeAssistant,
+    fake_mqtt: type[FakeMqtt],
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    aioclient_mock.post(ROUTING_API.format(router="finland"), status=500)
+    entry = route_entry(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    async def update(seconds: int) -> None:
+        freezer.tick(seconds)
+        fake_mqtt.instances[0].push(*vehicle_message())
+        await refresh_all(entry)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    await update(0)
+    await update(61)
+    assert len(aioclient_mock.mock_calls) == 2
+    assert [record.levelname for record in caplog.records if "Fetching routes" in record.message] == ["WARNING", "DEBUG"]
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(ROUTING_API.format(router="finland"), json={"data": {}})
+    await update(61)
+    assert len(aioclient_mock.mock_calls) == 1
+    assert [record.levelname for record in caplog.records if "Fetching routes" in record.message] == ["WARNING", "DEBUG", "INFO"]
+
+
 async def test_next_stop_action(hass: HomeAssistant, fake_mqtt: type[FakeMqtt], routing_api: AiohttpClientMocker) -> None:
     async def get_next_stop() -> dict:
         data = {"trip": TRIP_ID, "service_date": "2026-09-15", "stop": "Lappeenranta:3"}
